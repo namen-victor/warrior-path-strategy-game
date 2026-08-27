@@ -1,4 +1,5 @@
-import { joinRoom, Room } from "trystero";
+import { joinRoom } from "trystero";
+import type { Room } from "trystero";
 import { WarriorDef } from "../game/data";
 
 export interface SerializedUnit {
@@ -59,7 +60,7 @@ const APP_ID = "rift-warband-pvp-v2";
 
 export class P2PNetwork {
   private room: Room | null = null;
-  private sendAction: ((data: NetMessage) => Promise<any>) | null = null;
+  private sendAction: ((data: NetMessage) => void) | null = null;
   public isHost: boolean = false;
   public roomCode: string = "";
   public isConnected: boolean = false;
@@ -126,8 +127,8 @@ export class P2PNetwork {
 
     this.room = room;
 
-    const [sendNet, onNet] = room.makeAction<NetMessage>("net");
-    this.sendAction = sendNet;
+    const netAction = room.makeAction<NetMessage>("net");
+    this.sendAction = (data: NetMessage) => netAction.send(data);
 
     room.onPeerJoin((peerId) => {
       this.isConnected = true;
@@ -145,7 +146,7 @@ export class P2PNetwork {
       }
     });
 
-    onNet((data, peerId) => {
+    netAction.onMessage = (data, peerId) => {
       if (data.type === "PING") {
         this.send({ type: "PONG", time: data.time });
         return;
@@ -157,12 +158,12 @@ export class P2PNetwork {
       if (this.callbacks.onMessage) {
         this.callbacks.onMessage(data);
       }
-    });
+    };
   }
 
   public send(msg: NetMessage) {
     if (this.sendAction) {
-      this.sendAction(msg).catch(() => {});
+      this.sendAction(msg);
     }
   }
 
