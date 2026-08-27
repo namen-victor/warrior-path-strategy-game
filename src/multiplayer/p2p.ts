@@ -1,4 +1,4 @@
-import { Peer, DataConnection } from "peerjs";
+import { joinRoom, Room } from "trystero";
 import { WarriorDef } from "../game/data";
 
 export interface SerializedUnit {
@@ -33,7 +33,7 @@ export interface SerializedSim {
     big: boolean;
   }[];
   phase: "deploy" | "battle" | "gameover";
-  winnerTeam: number | null; // 0 for host (Left), 1 for guest (Right)
+  winnerTeam: number | null;
   shakePower: number;
 }
 
@@ -55,14 +55,13 @@ export interface P2PCallbacks {
   onError?: (err: Error) => void;
 }
 
-const PEER_PREFIX = "riftwarband-";
+const APP_ID = "rift-warband-pvp-v2";
 
 export class P2PNetwork {
-  private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
+  private room: Room | null = null;
+  private sendAction: ((data: NetMessage) => Promise<any>) | null = null;
   public isHost: boolean = false;
   public roomCode: string = "";
-  public peerId: string = "";
   public isConnected: boolean = false;
   public latency: number = 0;
   private callbacks: P2PCallbacks = {};
@@ -72,187 +71,98 @@ export class P2PNetwork {
   }
 
   public hostGame(): Promise<string> {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       this.isHost = true;
-      // 6-digit random code for zero ID collision
-      const randomCode = Math.floor(100000 + Math.random() * 900000).toString();
-      this.roomCode = randomCode;
-      const fullId = `${PEER_PREFIX}${randomCode}`;
-
-      let settled = false;
-      const timeoutId = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          this.disconnect();
-          reject(new Error("Failed to connect to signaling server. Please check your network."));
-        }
-      }, 10000);
-
-      this.peer = new Peer(fullId, {
-        debug: 1,
-        config: {
-          iceServers: [
-            { urls: "stun:stun.l.google.com:19302" },
-            { urls: "stun:stun1.l.google.com:19302" },
-            { urls: "stun:stun2.l.google.com:19302" },
-            { urls: "stun:stun3.l.google.com:19302" },
-            { urls: "stun:stun4.l.google.com:19302" },
-            { urls: "stun:global.stun.twilio.com:3478" },
-          ],
-        },
-      });
-
-      this.peer.on("open", (id) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timeoutId);
-          this.peerId = id;
-          resolve(this.roomCode);
-        }
-      });
-
-      this.peer.on("connection", (connection) => {
-        this.conn = connection;
-        this.setupConnection();
-      });
-
-      this.peer.on("error", (err) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timeoutId);
-          reject(err);
-        }
-        if (this.callbacks.onError) this.callbacks.onError(err);
-      });
+      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      this.roomCode = code;
+      this.initRoom(code);
+      resolve(code);
     });
   }
 
   public joinGame(code: string): Promise<void> {
     return new Promise((resolve, reject) => {
       this.isHost = false;
-      this.roomCode = code.trim().toUpperCase().replace(/^RIFT-/i, "").replace(/^RIFTWARBAND-/i, "");
-      const fullTargetId = `${PEER_PREFIX}${this.roomCode}`;
+      const cleanCode = code.trim().toUpperCase().replace(/^RIFT-/i, "").replace(/^RIFTWARBAND-/i, "");
+      this.roomCode = cleanCode;
 
-      let settled = false;
-      const timeoutId = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          this.disconnect();
+      this.initRoom(cleanCode);
+
+      // Resolve when peer joins or after establishing presence
+      let connected = false;
+      const prevOnConnect = this.callbacks.onConnect;
+      this.callbacks.onConnect = () => {
+        connected = true;
+        if (prevOnConnect) prevOnConnect();
+        resolve();
+      };
+
+      // Timeout fallback if no peer in 15 seconds
+      setTimeout(() => {
+        if (!connected && !this.isConnected) {
           reject(
             new Error(
-              `Connection timed out for room "${this.roomCode}". Ensure your friend has created the match and is waiting on the lobby screen.`
+              `Could not find room "${cleanCode}". Make sure your friend has created this match and is currently on the lobby screen.`
             )
           );
+        } else if (!connected) {
+          resolve();
         }
-      }, 12000);
-
-      this.peer = new Peer({
-        debug: 1,
-        config: {
-          iceServers: [
-            { urls: "stun:stun.l.google.com:19302" },
-            { urls: "stun:stun1.l.google.com:19302" },
-            { urls: "stun:stun2.l.google.com:19302" },
-            { urls: "stun:stun3.l.google.com:19302" },
-            { urls: "stun:stun4.l.google.com:19302" },
-            { urls: "stun:global.stun.twilio.com:3478" },
-          ],
-        },
-      });
-
-      this.peer.on("open", () => {
-        const connection = this.peer!.connect(fullTargetId, {
-          reliable: true,
-        });
-        this.conn = connection;
-        this.setupConnection();
-
-        if (connection.open) {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timeoutId);
-            resolve();
-          }
-        } else {
-          connection.on("open", () => {
-            if (!settled) {
-              settled = true;
-              clearTimeout(timeoutId);
-              resolve();
-            }
-          });
-        }
-
-        connection.on("error", (err) => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timeoutId);
-            reject(err);
-          }
-        });
-      });
-
-      this.peer.on("error", (err) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timeoutId);
-          if (err.type === "peer-unavailable") {
-            reject(
-              new Error(
-                `Room "${this.roomCode}" was not found. Please confirm the room code with your friend and ensure they are waiting in the lobby.`
-              )
-            );
-          } else {
-            reject(err);
-          }
-        }
-        if (this.callbacks.onError) this.callbacks.onError(err);
-      });
+      }, 15000);
     });
   }
 
-  private setupConnection() {
-    if (!this.conn) return;
-
-    const handleOpen = () => {
-      this.isConnected = true;
-      if (this.callbacks.onConnect) this.callbacks.onConnect();
-    };
-
-    if (this.conn.open) {
-      handleOpen();
-    } else {
-      this.conn.on("open", handleOpen);
+  private initRoom(code: string) {
+    if (this.room) {
+      this.room.leave();
     }
 
-    this.conn.on("data", (data) => {
-      const msg = data as NetMessage;
-      if (msg.type === "PING") {
-        this.send({ type: "PONG", time: msg.time });
+    const room = joinRoom(
+      {
+        appId: APP_ID,
+      },
+      code
+    );
+
+    this.room = room;
+
+    const [sendNet, onNet] = room.makeAction<NetMessage>("net");
+    this.sendAction = sendNet;
+
+    room.onPeerJoin((peerId) => {
+      this.isConnected = true;
+      if (this.callbacks.onConnect) {
+        this.callbacks.onConnect();
+      }
+      // Send greeting ping
+      this.send({ type: "PING", time: performance.now() });
+    });
+
+    room.onPeerLeave(() => {
+      this.isConnected = false;
+      if (this.callbacks.onDisconnect) {
+        this.callbacks.onDisconnect();
+      }
+    });
+
+    onNet((data, peerId) => {
+      if (data.type === "PING") {
+        this.send({ type: "PONG", time: data.time });
         return;
       }
-      if (msg.type === "PONG") {
-        this.latency = Math.round((performance.now() - msg.time) / 2);
+      if (data.type === "PONG") {
+        this.latency = Math.max(1, Math.round((performance.now() - data.time) / 2));
         return;
       }
       if (this.callbacks.onMessage) {
-        this.callbacks.onMessage(msg);
+        this.callbacks.onMessage(data);
       }
-    });
-
-    this.conn.on("close", () => {
-      this.isConnected = false;
-      if (this.callbacks.onDisconnect) this.callbacks.onDisconnect();
-    });
-
-    this.conn.on("error", (err) => {
-      if (this.callbacks.onError) this.callbacks.onError(err as Error);
     });
   }
 
   public send(msg: NetMessage) {
-    if (this.conn && this.conn.open) {
-      this.conn.send(msg);
+    if (this.sendAction) {
+      this.sendAction(msg).catch(() => {});
     }
   }
 
@@ -261,14 +171,11 @@ export class P2PNetwork {
   }
 
   public disconnect() {
-    if (this.conn) {
-      this.conn.close();
-      this.conn = null;
+    if (this.room) {
+      this.room.leave();
+      this.room = null;
     }
-    if (this.peer) {
-      this.peer.destroy();
-      this.peer = null;
-    }
+    this.sendAction = null;
     this.isConnected = false;
   }
 }
