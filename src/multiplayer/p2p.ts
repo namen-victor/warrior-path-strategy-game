@@ -130,21 +130,21 @@ export class P2PNetwork {
     const netAction = room.makeAction<NetMessage>("net");
     this.sendAction = (data: NetMessage) => netAction.send(data);
 
-    room.onPeerJoin((peerId) => {
+    room.onPeerJoin = (peerId) => {
       this.isConnected = true;
       if (this.callbacks.onConnect) {
         this.callbacks.onConnect();
       }
       // Send greeting ping
       this.send({ type: "PING", time: performance.now() });
-    });
+    };
 
-    room.onPeerLeave(() => {
+    room.onPeerLeave = () => {
       this.isConnected = false;
       if (this.callbacks.onDisconnect) {
         this.callbacks.onDisconnect();
       }
-    });
+    };
 
     netAction.onMessage = (data, peerId) => {
       if (data.type === "PING") {
