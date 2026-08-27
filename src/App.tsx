@@ -5,6 +5,7 @@ import BattleScreen from "./screens/BattleScreen";
 import MultiplayerLobby from "./screens/MultiplayerLobby";
 import PvPBattleScreen from "./screens/PvPBattleScreen";
 import { P2PNetwork } from "./multiplayer/p2p";
+import { haptics } from "./utils/haptics";
 
 type Screen = "menu" | "draft" | "battle" | "gameover" | "multiplayer" | "pvp";
 
@@ -56,16 +57,19 @@ export default function App() {
   }, []);
 
   const startBattle = useCallback((r: WarriorDef[]) => {
+    haptics.medium();
     setRoster(r);
     setBattleKey((k) => k + 1);
     setScreen("battle");
   }, []);
 
   const quickBattle = useCallback(() => {
+    haptics.medium();
     startBattle(pickRandom(WARRIORS, 5));
   }, [startBattle]);
 
   const onGameOver = useCallback((score: number, wave: number) => {
+    haptics.defeat();
     setLastScore(score);
     setLastWave(wave);
     const prev = loadScores();
@@ -76,6 +80,7 @@ export default function App() {
   }, []);
 
   const startPvP = useCallback((network: P2PNetwork, isHost: boolean, hostR: WarriorDef[], guestR: WarriorDef[]) => {
+    haptics.success();
     setPvpNet(network);
     setIsPvpHost(isHost);
     setPvpHostRoster(hostR);
@@ -84,6 +89,7 @@ export default function App() {
   }, []);
 
   const quitPvP = useCallback(() => {
+    haptics.light();
     if (pvpNet) {
       pvpNet.disconnect();
       setPvpNet(null);
@@ -96,7 +102,10 @@ export default function App() {
       <MultiplayerLobby
         initialRoomCode={initialRoomCode}
         onStartPvP={startPvP}
-        onBack={() => setScreen("menu")}
+        onBack={() => {
+          haptics.light();
+          setScreen("menu");
+        }}
       />
     );
 
@@ -112,7 +121,15 @@ export default function App() {
     );
 
   if (screen === "draft")
-    return <DraftScreen onStart={startBattle} onBack={() => setScreen("menu")} />;
+    return (
+      <DraftScreen
+        onStart={startBattle}
+        onBack={() => {
+          haptics.light();
+          setScreen("menu");
+        }}
+      />
+    );
 
   if (screen === "battle")
     return (
@@ -120,7 +137,10 @@ export default function App() {
         key={battleKey}
         roster={roster}
         onGameOver={onGameOver}
-        onQuit={() => setScreen("menu")}
+        onQuit={() => {
+          haptics.light();
+          setScreen("menu");
+        }}
       />
     );
 
@@ -131,18 +151,31 @@ export default function App() {
         wave={lastWave}
         scores={scores}
         isNewBest={isNewBest}
-        onRestart={() => startBattle(roster)}
-        onDraft={() => setScreen("draft")}
-        onMenu={() => setScreen("menu")}
+        onRestart={() => {
+          haptics.medium();
+          startBattle(roster);
+        }}
+        onDraft={() => {
+          haptics.light();
+          setScreen("draft");
+        }}
+        onMenu={() => {
+          haptics.light();
+          setScreen("menu");
+        }}
       />
     );
 
   return (
     <Menu
       scores={scores}
-      onDraft={() => setScreen("draft")}
+      onDraft={() => {
+        haptics.light();
+        setScreen("draft");
+      }}
       onQuick={quickBattle}
       onMultiplayer={() => {
+        haptics.light();
         setInitialRoomCode(undefined);
         setScreen("multiplayer");
       }}
@@ -163,35 +196,35 @@ function Menu({
   onMultiplayer: () => void;
 }) {
   return (
-    <div className="fixed inset-0 overflow-y-auto bg-gradient-to-b from-[#0d1322] via-[#151d38] to-[#1f1240] text-slate-100 select-none">
+    <div className="fixed inset-0 overflow-y-auto bg-gradient-to-b from-[#0d1322] via-[#151d38] to-[#1f1240] text-slate-100 select-none pb-[env(safe-area-inset-bottom,16px)] pt-[env(safe-area-inset-top,16px)]">
       <FloatingWarriors />
-      <div className="relative min-h-full flex flex-col items-center justify-center gap-7 px-6 py-10">
+      <div className="relative min-h-full flex flex-col items-center justify-center gap-6 sm:gap-7 px-4 sm:px-6 py-6 sm:py-10">
         <div className="text-center space-y-2">
-          <div className="text-6xl mb-1 animate-[bounce_2.5s_infinite]">⚔️</div>
-          <h1 className="text-5xl sm:text-7xl font-black tracking-tight bg-gradient-to-r from-sky-300 via-violet-300 to-rose-300 bg-clip-text text-transparent drop-shadow-[0_0_30px_rgba(139,92,246,0.4)]">
+          <div className="text-5xl sm:text-6xl mb-1 animate-[bounce_2.5s_infinite]">⚔️</div>
+          <h1 className="text-4xl sm:text-7xl font-black tracking-tight bg-gradient-to-r from-sky-300 via-violet-300 to-rose-300 bg-clip-text text-transparent drop-shadow-[0_0_30px_rgba(139,92,246,0.4)]">
             RIFT WARBAND
           </h1>
-          <p className="text-slate-400 text-sm sm:text-base max-w-md mx-auto">
+          <p className="text-slate-400 text-xs sm:text-base max-w-md mx-auto px-2">
             Draft 5 warriors. Hold the rift. Survive endless waves solo, or duel friends online in 1v1 PvP.
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 w-full max-w-xs">
+        <div className="flex flex-col gap-3 w-full max-w-xs px-2 sm:px-0">
           <button
             onClick={onMultiplayer}
-            className="rounded-2xl bg-gradient-to-b from-sky-400 via-indigo-500 to-violet-600 py-4 text-xl font-black text-white shadow-lg shadow-indigo-500/40 active:scale-95 transition hover:brightness-110 border border-sky-300/30"
+            className="rounded-2xl bg-gradient-to-b from-sky-400 via-indigo-500 to-violet-600 py-3.5 sm:py-4 text-lg sm:text-xl font-black text-white shadow-lg shadow-indigo-500/40 active:scale-95 transition hover:brightness-110 border border-sky-300/30 touch-manipulation"
           >
             🌐 PLAY ONLINE (1v1)
           </button>
           <button
             onClick={onQuick}
-            className="rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 py-3.5 text-lg font-black text-emerald-950 shadow-lg shadow-emerald-500/40 active:scale-95 transition hover:brightness-110"
+            className="rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 py-3 sm:py-3.5 text-base sm:text-lg font-black text-emerald-950 shadow-lg shadow-emerald-500/40 active:scale-95 transition hover:brightness-110 touch-manipulation"
           >
             ⚡ QUICK BATTLE
           </button>
           <button
             onClick={onDraft}
-            className="rounded-2xl bg-gradient-to-b from-violet-400 to-violet-600 py-3.5 text-lg font-black text-violet-950 shadow-lg shadow-violet-500/40 active:scale-95 transition hover:brightness-110"
+            className="rounded-2xl bg-gradient-to-b from-violet-400 to-violet-600 py-3 sm:py-3.5 text-base sm:text-lg font-black text-violet-950 shadow-lg shadow-violet-500/40 active:scale-95 transition hover:brightness-110 touch-manipulation"
           >
             🛡️ DRAFT & CAMPAIGN
           </button>
@@ -199,7 +232,7 @@ function Menu({
 
         <HighScores scores={scores} />
 
-        <div className="text-[11px] text-slate-500 text-center max-w-sm leading-relaxed">
+        <div className="text-[11px] text-slate-500 text-center max-w-sm leading-relaxed px-4">
           🏹 Ranged warriors can't cross the rift — they fire over it. Melee
           charge across. Tap any warrior mid-battle to redirect their path.
         </div>

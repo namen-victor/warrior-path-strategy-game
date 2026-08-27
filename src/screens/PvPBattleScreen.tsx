@@ -14,6 +14,7 @@ import {
 import { createSim, spawnUnit, updateSim, aliveUnits, SimState, Unit } from "../game/engine";
 import { drawWorld, RenderCtx } from "../game/render";
 import { P2PNetwork, NetMessage, SerializedSim } from "../multiplayer/p2p";
+import { haptics } from "../utils/haptics";
 
 interface Props {
   network: P2PNetwork;
@@ -76,6 +77,20 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   const [winner, setWinner] = useState<number | null>(null);
   const [selected, setSelected] = useState<WarriorDef | null>(null);
   const [latency, setLatency] = useState(0);
+  const [isPortrait, setIsPortrait] = useState(false);
+
+  useEffect(() => {
+    const checkOrientation = () => {
+      setIsPortrait(window.innerHeight > window.innerWidth && window.innerWidth < 768);
+    };
+    checkOrientation();
+    window.addEventListener("resize", checkOrientation);
+    window.addEventListener("orientationchange", checkOrientation);
+    return () => {
+      window.removeEventListener("resize", checkOrientation);
+      window.removeEventListener("orientationchange", checkOrientation);
+    };
+  }, []);
 
   const pointerRef = useRef<{
     downX: number;
@@ -419,7 +434,7 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
 
   const unitAt = (x: number, y: number, team: number): Unit | null => {
     let best: Unit | null = null;
-    let bestD = 70;
+    let bestD = 75;
     for (const u of simRef.current.units) {
       if (u.dead || u.team !== team) continue;
       const d = Math.hypot(u.x - x, u.y - y) - u.def.radius;
@@ -438,6 +453,7 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   };
 
   const selectUnit = (u: Unit | null) => {
+    if (u) haptics.light();
     rcRef.current.selectedUid = u ? u.uid : null;
     setSelected(u ? u.def : null);
   };
@@ -464,6 +480,7 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   };
 
   const issueOrder = (u: Unit, x: number, y: number) => {
+    haptics.medium();
     const r = u.def.radius;
     let ox = x;
     if (!u.def.canCross) {
@@ -563,6 +580,7 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   };
 
   const handleFightClick = () => {
+    haptics.heavy();
     setMyReady(true);
     if (isHost) {
       hostReadyFight.current = true;
@@ -576,6 +594,7 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   };
 
   const handleRematch = () => {
+    haptics.medium();
     network.send({ type: "REMATCH" });
     if (isHost) {
       setupMatch();
@@ -585,40 +604,59 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
   const didIWin = winner === myTeam;
   const isDraw = winner === -1;
 
+  // Trigger victory/defeat haptic when gameover triggers
+  useEffect(() => {
+    if (phase === "gameover" && winner !== null) {
+      if (didIWin) haptics.success();
+      else if (!isDraw) haptics.defeat();
+    }
+  }, [phase, winner, didIWin, isDraw]);
+
   return (
-    <div className="fixed inset-0 flex flex-col bg-[#0d1322] select-none touch-none">
+    <div className="fixed inset-0 flex flex-col bg-[#0d1322] select-none touch-none pt-[env(safe-area-inset-top,4px)] pb-[env(safe-area-inset-bottom,4px)]">
+      {/* Portrait rotation helper banner */}
+      {isPortrait && (
+        <div className="bg-gradient-to-r from-violet-900/60 via-indigo-900/60 to-violet-900/60 border-b border-violet-500/30 px-2 py-1 text-center text-[10px] text-violet-200 flex items-center justify-center gap-1.5 animate-pulse">
+          <span>🔄</span>
+          <span>Rotate phone to landscape for expanded battlefield view</span>
+        </div>
+      )}
+
       {/* Top HUD */}
-      <div className="flex items-center justify-between px-3 py-2 sm:px-5 z-10">
-        <div className="flex items-center gap-2 sm:gap-3">
-          <div className="rounded-lg bg-violet-500/20 border border-violet-400/30 px-2.5 py-1 text-violet-200 text-xs sm:text-sm font-black tracking-wide">
+      <div className="flex items-center justify-between px-2.5 py-1.5 sm:px-5 sm:py-2 z-10">
+        <div className="flex items-center gap-1.5 sm:gap-3">
+          <div className="rounded-lg bg-violet-500/20 border border-violet-400/30 px-2 sm:px-2.5 py-0.5 sm:py-1 text-violet-200 text-xs sm:text-sm font-black tracking-wide">
             1v1 PVP
           </div>
-          <div className="text-[11px] text-emerald-400 font-mono hidden sm:inline">
+          <div className="text-[10px] sm:text-[11px] text-emerald-400 font-mono hidden sm:inline">
             ● {latency}ms
           </div>
         </div>
 
         {/* Armies count */}
-        <div className="flex items-center gap-3 text-xs sm:text-sm font-bold">
-          <div className={`px-2.5 py-1 rounded-lg border ${myTeam === TEAM_PLAYER ? "bg-sky-500/20 border-sky-400 text-sky-200" : "bg-slate-800 text-slate-400 border-slate-700"}`}>
+        <div className="flex items-center gap-1.5 sm:gap-3 text-xs sm:text-sm font-bold">
+          <div className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border ${myTeam === TEAM_PLAYER ? "bg-sky-500/20 border-sky-400 text-sky-200" : "bg-slate-800 text-slate-400 border-slate-700"}`}>
             🛡️ BLUE: {p1Count} {isHost && "(YOU)"}
           </div>
-          <span className="text-slate-500">vs</span>
-          <div className={`px-2.5 py-1 rounded-lg border ${myTeam === TEAM_ENEMY ? "bg-rose-500/20 border-rose-400 text-rose-200" : "bg-slate-800 text-slate-400 border-slate-700"}`}>
+          <span className="text-slate-500 text-[10px] sm:text-xs">vs</span>
+          <div className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border ${myTeam === TEAM_ENEMY ? "bg-rose-500/20 border-rose-400 text-rose-200" : "bg-slate-800 text-slate-400 border-slate-700"}`}>
             ⚔️ RED: {p2Count} {!isHost && "(YOU)"}
           </div>
         </div>
 
         <button
-          onClick={onQuit}
-          className="rounded-lg bg-slate-700/60 border border-slate-500/40 px-3 py-1 font-bold text-slate-200 active:scale-95 transition text-xs sm:text-sm"
+          onClick={() => {
+            haptics.light();
+            onQuit();
+          }}
+          className="rounded-lg bg-slate-700/60 border border-slate-500/40 px-2.5 sm:px-3 py-0.5 sm:py-1 font-bold text-slate-200 active:scale-95 transition text-xs sm:text-sm touch-manipulation"
         >
           ✕ Quit
         </button>
       </div>
 
       {/* Main Battlefield Canvas */}
-      <div ref={wrapRef} className="relative flex-1 mx-2 mb-2 rounded-xl overflow-hidden ring-1 ring-slate-700/50" style={{ maxHeight: "calc(100dvh - 60px)" }}>
+      <div ref={wrapRef} className="relative flex-1 mx-1.5 sm:mx-2 mb-1.5 sm:mb-2 rounded-xl overflow-hidden ring-1 ring-slate-700/50" style={{ maxHeight: "calc(100dvh - 60px)" }}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
@@ -630,14 +668,14 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
 
         {/* Deploy Phase Controls */}
         {phase === "deploy" && (
-          <div className="absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 pointer-events-none">
-            <div className="text-emerald-200/90 text-xs sm:text-sm font-medium bg-slate-900/80 rounded-full px-4 py-1.5 backdrop-blur border border-slate-700">
-              Drag your {myTeam === TEAM_PLAYER ? "Blue" : "Red"} warriors into position in your highlighted zone
+          <div className="absolute inset-x-0 bottom-2 sm:bottom-3 flex flex-col items-center gap-1.5 sm:gap-2 pointer-events-none px-2">
+            <div className="text-emerald-200/90 text-[10px] sm:text-sm font-medium bg-slate-900/80 rounded-full px-3.5 py-1 backdrop-blur border border-slate-700 text-center">
+              Drag your {myTeam === TEAM_PLAYER ? "Blue" : "Red"} warriors in your zone
             </div>
             <button
               onClick={handleFightClick}
               disabled={myReady}
-              className={`pointer-events-auto rounded-2xl px-10 py-3 text-lg sm:text-xl font-black shadow-lg transition active:scale-95 ${
+              className={`pointer-events-auto rounded-2xl px-8 sm:px-10 py-2.5 sm:py-3 text-base sm:text-xl font-black shadow-lg transition active:scale-95 touch-manipulation ${
                 myReady
                   ? "bg-amber-400 text-amber-950 shadow-amber-500/30 animate-pulse"
                   : "bg-gradient-to-b from-emerald-400 to-emerald-600 text-emerald-950 shadow-emerald-500/30"
@@ -651,17 +689,20 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
         {/* Battle Phase Selection Chip */}
         {(phase === "battle" || phase === "deploy") && selected && (
           <div className="absolute inset-x-0 bottom-2 flex justify-center pointer-events-none">
-            <div className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-slate-900/90 border border-emerald-400/50 pl-2.5 pr-1.5 py-1 backdrop-blur shadow-lg">
-              <span className="text-2xl leading-none">{selected.emoji}</span>
+            <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-slate-900/90 border border-emerald-400/50 pl-2 pr-1.5 py-1 backdrop-blur shadow-lg">
+              <span className="text-xl sm:text-2xl leading-none">{selected.emoji}</span>
               <div className="leading-tight">
-                <div className="text-xs font-black text-slate-100">{selected.name}</div>
-                <div className="text-[10px] text-emerald-300">
+                <div className="text-[11px] sm:text-xs font-black text-slate-100">{selected.name}</div>
+                <div className="text-[9px] sm:text-[10px] text-emerald-300">
                   {phase === "deploy" ? "Drag to reposition" : "Tap ground to move"}
                 </div>
               </div>
               <button
-                onClick={() => selectUnit(null)}
-                className="ml-1 w-6 h-6 rounded-full bg-slate-700/80 text-slate-300 text-xs font-bold active:scale-90"
+                onClick={() => {
+                  haptics.light();
+                  selectUnit(null);
+                }}
+                className="ml-1 w-6 h-6 rounded-full bg-slate-700/80 text-slate-300 text-xs font-bold active:scale-90 touch-manipulation"
               >
                 ✕
               </button>
@@ -672,25 +713,28 @@ export default function PvPBattleScreen({ network, isHost, hostRoster, guestRost
         {/* Game Over Victory / Defeat Overlay */}
         {phase === "gameover" && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-            <div className="text-center space-y-4 animate-[popin_.3s_ease-out]">
-              <div className="text-6xl mb-2">{didIWin ? "🏆" : isDraw ? "⚖️" : "💀"}</div>
-              <div className={`text-5xl sm:text-7xl font-black tracking-tight ${didIWin ? "text-amber-300 drop-shadow-[0_0_30px_rgba(251,191,36,0.5)]" : isDraw ? "text-slate-200" : "text-rose-400"}`}>
+            <div className="text-center space-y-3 sm:space-y-4 animate-[popin_.3s_ease-out]">
+              <div className="text-5xl sm:text-6xl mb-1">{didIWin ? "🏆" : isDraw ? "⚖️" : "💀"}</div>
+              <div className={`text-4xl sm:text-7xl font-black tracking-tight ${didIWin ? "text-amber-300 drop-shadow-[0_0_30px_rgba(251,191,36,0.5)]" : isDraw ? "text-slate-200" : "text-rose-400"}`}>
                 {didIWin ? "VICTORY!" : isDraw ? "DRAW BATTLE!" : "DEFEATED"}
               </div>
-              <p className="text-slate-300 text-base">
+              <p className="text-slate-300 text-xs sm:text-base max-w-sm mx-auto">
                 {didIWin ? "You shattered the enemy warband and conquered the Rift!" : "Your warband has fallen in battle."}
               </p>
 
-              <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+              <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 justify-center pt-2">
                 <button
                   onClick={handleRematch}
-                  className="rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 px-8 py-3.5 text-lg font-black text-emerald-950 shadow-lg shadow-emerald-500/30 active:scale-95 transition"
+                  className="rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 px-7 sm:px-8 py-3 sm:py-3.5 text-base sm:text-lg font-black text-emerald-950 shadow-lg shadow-emerald-500/30 active:scale-95 transition touch-manipulation"
                 >
                   🔄 REMATCH
                 </button>
                 <button
-                  onClick={onQuit}
-                  className="rounded-2xl bg-slate-800 border border-slate-600 px-8 py-3.5 text-lg font-bold text-slate-200 active:scale-95 transition"
+                  onClick={() => {
+                    haptics.light();
+                    onQuit();
+                  }}
+                  className="rounded-2xl bg-slate-800 border border-slate-600 px-7 sm:px-8 py-3 sm:py-3.5 text-base sm:text-lg font-bold text-slate-200 active:scale-95 transition touch-manipulation"
                 >
                   🏠 Leave Match
                 </button>
