@@ -123,8 +123,10 @@ export default function MultiplayerLobby({ initialRoomCode, onStartPvP, onBack }
       const net = getNetwork();
       setIsHost(false);
       await net.joinGame(roomCodeInput.trim());
+      setMode("room");
+      setIsConnecting(false);
     } catch (e: any) {
-      setErrorMsg("Failed to join room: " + (e.message || "Check code and try again"));
+      setErrorMsg(e.message || "Failed to join room. Check code and try again.");
       setIsConnecting(false);
     }
   };

@@ -74,10 +74,19 @@ export class P2PNetwork {
   public hostGame(): Promise<string> {
     return new Promise((resolve, reject) => {
       this.isHost = true;
-      // Generate readable 4-digit code
-      const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
+      // 6-digit random code for zero ID collision
+      const randomCode = Math.floor(100000 + Math.random() * 900000).toString();
       this.roomCode = randomCode;
       const fullId = `${PEER_PREFIX}${randomCode}`;
+
+      let settled = false;
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.disconnect();
+          reject(new Error("Failed to connect to signaling server. Please check your network."));
+        }
+      }, 10000);
 
       this.peer = new Peer(fullId, {
         debug: 1,
@@ -86,13 +95,20 @@ export class P2PNetwork {
             { urls: "stun:stun.l.google.com:19302" },
             { urls: "stun:stun1.l.google.com:19302" },
             { urls: "stun:stun2.l.google.com:19302" },
+            { urls: "stun:stun3.l.google.com:19302" },
+            { urls: "stun:stun4.l.google.com:19302" },
+            { urls: "stun:global.stun.twilio.com:3478" },
           ],
         },
       });
 
       this.peer.on("open", (id) => {
-        this.peerId = id;
-        resolve(this.roomCode);
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          this.peerId = id;
+          resolve(this.roomCode);
+        }
       });
 
       this.peer.on("connection", (connection) => {
@@ -101,8 +117,12 @@ export class P2PNetwork {
       });
 
       this.peer.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          reject(err);
+        }
         if (this.callbacks.onError) this.callbacks.onError(err);
-        reject(err);
       });
     });
   }
@@ -110,8 +130,21 @@ export class P2PNetwork {
   public joinGame(code: string): Promise<void> {
     return new Promise((resolve, reject) => {
       this.isHost = false;
-      this.roomCode = code.trim().replace(/^riftwarband-/i, "");
+      this.roomCode = code.trim().toUpperCase().replace(/^RIFT-/i, "").replace(/^RIFTWARBAND-/i, "");
       const fullTargetId = `${PEER_PREFIX}${this.roomCode}`;
+
+      let settled = false;
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.disconnect();
+          reject(
+            new Error(
+              `Connection timed out for room "${this.roomCode}". Ensure your friend has created the match and is waiting on the lobby screen.`
+            )
+          );
+        }
+      }, 12000);
 
       this.peer = new Peer({
         debug: 1,
@@ -120,6 +153,9 @@ export class P2PNetwork {
             { urls: "stun:stun.l.google.com:19302" },
             { urls: "stun:stun1.l.google.com:19302" },
             { urls: "stun:stun2.l.google.com:19302" },
+            { urls: "stun:stun3.l.google.com:19302" },
+            { urls: "stun:stun4.l.google.com:19302" },
+            { urls: "stun:global.stun.twilio.com:3478" },
           ],
         },
       });
@@ -131,14 +167,46 @@ export class P2PNetwork {
         this.conn = connection;
         this.setupConnection();
 
-        connection.on("open", () => {
-          resolve();
+        if (connection.open) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            resolve();
+          }
+        } else {
+          connection.on("open", () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timeoutId);
+              resolve();
+            }
+          });
+        }
+
+        connection.on("error", (err) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            reject(err);
+          }
         });
       });
 
       this.peer.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          if (err.type === "peer-unavailable") {
+            reject(
+              new Error(
+                `Room "${this.roomCode}" was not found. Please confirm the room code with your friend and ensure they are waiting in the lobby.`
+              )
+            );
+          } else {
+            reject(err);
+          }
+        }
         if (this.callbacks.onError) this.callbacks.onError(err);
-        reject(err);
       });
     });
   }
@@ -146,10 +214,16 @@ export class P2PNetwork {
   private setupConnection() {
     if (!this.conn) return;
 
-    this.conn.on("open", () => {
+    const handleOpen = () => {
       this.isConnected = true;
       if (this.callbacks.onConnect) this.callbacks.onConnect();
-    });
+    };
+
+    if (this.conn.open) {
+      handleOpen();
+    } else {
+      this.conn.on("open", handleOpen);
+    }
 
     this.conn.on("data", (data) => {
       const msg = data as NetMessage;
